@@ -4,6 +4,7 @@ from pathlib import Path
 import feedparser
 import sqlite3
 import smtplib
+from email.message import EmailMessage
 
 config_path = "config.json"
 accounts = []
@@ -58,6 +59,8 @@ for account in accounts:
         db_cursor.execute(f"CREATE TABLE IF NOT EXISTS '{account}' (id TEXT NOT NULL UNIQUE PRIMARY KEY)")
         rss_feed = feedparser.parse(response.text)
         rss_feeds.append(feedparser.parse(response.text))
+        newCount = 0
+
         for post in rss_feed.entries:
 
             # Check if the ID is in the database
@@ -68,14 +71,24 @@ for account in accounts:
 
                 # Add the post to the database and the email
                 db_cursor.execute(f"INSERT INTO '{account}' (id) VALUES ('{postId}')")
-                generated_email += create_email(post.description, post.link) + "<p>\n\n----------\n\n<p>"
+                generated_email += create_email(post.description, post.link) + "<p>\n\n<hr>\n\n<p>"
+                newCount = newCount + 1
 
         if generated_email != "<html>":
             generated_email += "</html>"
+ 
             for email in emails:
-                smtp_session.sendmail(smtp_config["address"], email, generated_email.encode("utf-8"))
+                msg = EmailMessage()
+                msg["Subject"] = account + " just posted on Tumblr"
+                msg["From"] = smtp_config["address"]
+                msg["To"] = email
+                msg.set_content("Your email client does not support HTML.\nYou can view the new posts at https://" + account + ".tumblr.com/")
+                msg.add_alternative(generated_email, subtype="html")
+
+                smtp_session.send_message(msg)
+                print("Found " + str(newCount) + " new posts for " + account)
         else:
-            print("No new posts for " + account + ".")
+            print("Found no new posts for " + account + ".")
 
         html_file = open("htmltest.html", "w", encoding="utf-8")
         html_file.write(generated_email)
@@ -83,10 +96,8 @@ for account in accounts:
 
 
         db_connection.commit()
-
-            
                 
     else:
-        print("Error occurred fetching feed for " + account)
+        print("Error occurred fetching posts for " + account)
 
 smtp_session.quit()
