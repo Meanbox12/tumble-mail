@@ -8,8 +8,8 @@ config_path = "config.json"
 accounts = None
 email = None
 
-dbConnection = sqlite3.connect("known-ids.db")
-dbCursor = dbConnection.cursor()
+db_connection = sqlite3.connect("known-ids.db")
+db_cursor = db_connection.cursor()
 
 def create_email(post, link):
     return f"{post}\n<a href='{link}'>View on Tumblr</a>"
@@ -44,19 +44,30 @@ load_config()
 for account in accounts:
     response = (requests.get(f"https://{account}.tumblr.com/rss"))
     if response.status_code == 200:
-        dbCursor.execute(f"CREATE TABLE IF NOT EXISTS '{account}' (id TEXT NOT NULL UNIQUE PRIMARY KEY)")
+
+        generated_email = ""
+    
+        db_cursor.execute(f"CREATE TABLE IF NOT EXISTS '{account}' (id TEXT NOT NULL UNIQUE PRIMARY KEY)")
         rss_feed = feedparser.parse(response.text)
         rss_feeds.append(feedparser.parse(response.text))
         for post in rss_feed.entries:
-            dbCursor.execute("SELECT id FROM ids WHERE id = '" + post.id + "'")
-            row = dbCursor.fetchone()
-            # Only do something if the ID is not found
-            if row is None:
-                dbCursor.execute(f"INSERT INTO '{account}' (id) VALUES ('{post.id}')")
-                print(post)
-                print(create_email(post.summary, post.link))
 
-        dbConnection.commit()
+            # Check if the ID is in the database
+            postId = str.split(post.id, "/")[-1]
+            db_cursor.execute(f"SELECT id FROM '{account}' WHERE id = '{postId}'")
+            row = db_cursor.fetchone()
+            if row is None:
+
+                # Add the post to the database and the email
+                db_cursor.execute(f"INSERT INTO '{account}' (id) VALUES ('{postId}')")
+                generated_email += create_email(post.summary, post.link) + "<p>\n\n----------\n\n<p>"
+
+
+        db_connection.commit()
+
+        html_file = open("htmltest.html", "w", encoding="utf-8")
+        html_file.write(generated_email)
+        html_file.close()
 
             
                 
