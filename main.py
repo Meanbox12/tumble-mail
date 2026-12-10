@@ -2,10 +2,14 @@ import json
 import requests
 from pathlib import Path
 import feedparser
+import sqlite3
 
 config_path = "config.json"
 accounts = None
 email = None
+
+dbConnection = sqlite3.connect("known-ids.db")
+dbCursor = dbConnection.cursor()
 
 def create_email(post, link):
     return f"{post}\n<a href='{link}'>View on Tumblr</a>"
@@ -40,10 +44,21 @@ load_config()
 for account in accounts:
     response = (requests.get(f"https://{account}.tumblr.com/rss"))
     if response.status_code == 200:
-        rss_feed = feedparser.parse(response.text);
+        dbCursor.execute(f"CREATE TABLE IF NOT EXISTS '{account}' (id TEXT NOT NULL UNIQUE PRIMARY KEY)")
+        rss_feed = feedparser.parse(response.text)
         rss_feeds.append(feedparser.parse(response.text))
         for post in rss_feed.entries:
-            print(create_email(post.summary, post.link))
+            dbCursor.execute("SELECT id FROM ids WHERE id = '" + post.id + "'")
+            row = dbCursor.fetchone()
+            # Only do something if the ID is not found
+            if row is None:
+                dbCursor.execute(f"INSERT INTO '{account}' (id) VALUES ('{post.id}')")
+                print(post)
+                print(create_email(post.summary, post.link))
+
+        dbConnection.commit()
+
+            
                 
     else:
         print("Error occurred fetching feed for " + account)
