@@ -182,3 +182,4 @@ cython_debug/
 
 # Personal
 config.json
+*.html
