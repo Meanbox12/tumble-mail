@@ -19,7 +19,7 @@ db_connection = sqlite3.connect("known-ids.db")
 db_cursor = db_connection.cursor()
 
 def create_email_post(post, link, title):
-    return f'<hr>\n<div class="post">\n<h1 class="post-title">{title}</h1>\n<p class="post-content">{post}</p>\n<a class="post-button" href="{link}"><strong>View on Tumblr</strong></a>\n</div>\n'
+    return f'<hr>\n<div class="post">\n<h1 class="post-title">{title}</h1>\n<p class="post-content">{post}</p>\n<br>\n<a class="post-button" href="{link}"><strong>View on Tumblr</strong></a>\n</div>\n'
 
 def load_config():
     # Create the config file if it doesn't exist
