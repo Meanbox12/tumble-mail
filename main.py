@@ -63,7 +63,7 @@ def load_config():
         smtp_config = config_json["smtp"]
         delay = config_json["delay"]
     except Exception as e:
-        print(f"ERROR while loading config.json - {type(e).__name__}: {e}.\nIf you need help, visit https://github.com/meanbox12/tumble-mail. \nPress ENTER to close.")
+        input(f"ERROR while loading config.json - {type(e).__name__}: {e}.\nIf you need help, visit https://github.com/meanbox12/tumble-mail. \nPress ENTER to close.")
         quit()
 
 def connect_smtp():
@@ -73,19 +73,20 @@ def connect_smtp():
     smtp_session.login(smtp_config["username"], smtp_config["password"])
     return smtp_session
 
-def send_email(subject, sender, reciever, message, html_message = None):
+def send_email(session, subject, sender, reciever, message, html_message = None):
     """Sends an email over SMTP."""
     msg = EmailMessage()
     msg["From"] = sender
     msg["To"] = reciever
     msg["Subject"] = subject
     msg.set_content(message)
-    msg.add_alternative(html_message, subtype="html")
-    smtp_session.send_message(msg)
+    if html_message != None:
+        msg.add_alternative(html_message, subtype="html")
+    session.send_message(msg)
 
 def parse_feed(account):
     """Parses a Tumblr account's RSS feed."""
-    response = (requests.get(f"https://{account}.tumblr.com/rss"))
+    response = requests.get(f"https://{account}.tumblr.com/rss", timeout=10)
     if response.status_code == 200:
         return feedparser.parse(response.text)
     else:
@@ -95,8 +96,6 @@ def parse_feed(account):
 def handle_account(account):
     """Checks if a Tumblr account has new posts and sends an email if it does."""
 
-    first_run = False
-
     rss_feed = parse_feed(account)
     if rss_feed is None:
         return
@@ -104,10 +103,7 @@ def handle_account(account):
     db_cursor.execute(f"CREATE TABLE IF NOT EXISTS '{account}' (id TEXT NOT NULL UNIQUE PRIMARY KEY)")
     db_cursor.execute(f"SELECT COUNT() FROM '{account}'")
 
-    count = db_cursor.fetchone()[0]
-
-    if count == 0:
-        first_run = True
+    initial_count = db_cursor.fetchone()[0]
 
     new_count = 0
 
@@ -117,20 +113,19 @@ def handle_account(account):
 
         # Check if the ID is in the database
         post_id = str.split(post.id, "/")[-1]
-        db_cursor.execute(f"SELECT id FROM '{account}' WHERE id = '{post_id}'")
+        db_cursor.execute(f"SELECT id FROM '{account}' WHERE id = ?", (post_id,))
         row = db_cursor.fetchone()
         if row is None:
             # Add the post to the database and the email
-            db_cursor.execute(f"INSERT INTO '{account}' (id) VALUES ('{post_id}')")
+            db_cursor.execute(f"INSERT INTO '{account}' (id) VALUES (?)", (post_id,))
             if "title" in post:
                 email_posts += create_post_html(post.description, post.link, post.title)
             else:
                 email_posts += create_post_html(post.description, post.link, "")
             new_count = new_count + 1
 
-    db_connection.commit()
-
-    if first_run:
+    if initial_count == 0:
+        db_connection.commit()
         print(f"Loaded {new_count} posts from {account}.")
         return
 
@@ -141,32 +136,44 @@ def handle_account(account):
         generated_email = generated_email.replace("account-posts", email_posts)
 
         # Send the email to all addresses
+        sent_successfully = False
+        smtp_session = connect_smtp()
         for email in emails:
-            send_email(f"{account} just posted on Tumblr.", smtp_config["address"], email, f"Your email client does not support HTML.\nYou can view the new posts at https://{account}.tumblr.com/", generated_email)
+            try:
+                send_email(smtp_session, f"{account} just posted on Tumblr.", smtp_config["address"], email, f"Your email client does not support HTML.\nYou can view the new posts at https://{account}.tumblr.com/", generated_email)
+                sent_successfully = True
+            except Exception as e:
+                print(f"ERROR while sending email to {email} - {type(e).__name__}: {e}")
+        smtp_session.quit()
+
+        if sent_successfully:
+            db_connection.commit()
+        else:
+            db_connection.rollback()
         
-        print(f"Found ${new_count} new posts for {account}.")
+        print(f"Found {new_count} new posts for {account}.")
     else:
         print(f"Found no new posts for {account}.")
 
 def main():
 
     global email_html
-    global smtp_session
 
     # Connect and load files
     load_config()
     connect_db()
     email_html = read_file("email.html")
-    smtp_session = connect_smtp()
 
     while True:
         print(f"Checking for new posts from {accounts}.")
 
         # Fetch and parse RSS feeds from the accounts
         for account in accounts:
-            handle_account(account)
-
-        smtp_session.quit()
+            try:
+                handle_account(account)
+            except Exception as e:
+                print(f"ERROR while checking {account} - {type(e).__name__}: {e}")
+                db_connection.rollback()
         
         print(f"Done checking for posts. Will check again in {delay} minutes.")
 
