@@ -5,12 +5,13 @@ import feedparser
 import sqlite3
 import smtplib
 from email.message import EmailMessage
+import time
 
 config_path = "config.json"
 accounts = []
 emails = []
 smtp_config = {}
-
+delay = 0
 email_html = ""
 
 db_connection = None
@@ -40,25 +41,30 @@ def load_config():
     # Create the config file if it doesn't exist
     if not Path(config_path).exists():
         config_file = open(config_path, "w")
-        config_file.write('{\n    "accounts": [\n        "tumblr", "featured"\n    ],\n    "emails": [\n        "me@example.com"\n    ],\n    "smtp": {\n        "host": "smtp.example.com",\n        "port": 587,\n        "username": "JohnDoe",\n        "password": "password123",\n        "address": "me@example.com"\n    }\n}\n')
+        config_file.write('{\n    "accounts": [\n        "tumblr", "featured"\n    ],\n    "emails": [\n        "me@example.com"\n    ],\n    "smtp": {\n        "host": "smtp.example.com",\n        "port": 587,\n        "username": "JohnDoe",\n        "password": "password123",\n        "address": "me@example.com"\n    },\n    "delay": 10\n}\n')
         config_file.close()
-        input("Please open config.json to fill in accounts and email address.\nPress ENTER to close this window.")
+        input("Please open config.json and fill in all fields.\nIf you need help, visit https://github.com/meanbox12/tumble-mail. \nPress ENTER to close.")
         quit()
         
+    try:
+        # Load the config file
+        config_file = open(config_path, "r")
+        config_json = json.loads(config_file.read())
+        config_file.close()
 
-    # Load the config file
-    config_file = open(config_path, "r")
-    config_json = json.loads(config_file.read())
-    config_file.close()
+        # Load data from the config file
+        global accounts
+        global emails
+        global smtp_config
+        global delay
 
-    # Load data from the config file
-    global accounts
-    global emails
-    global smtp_config
-
-    accounts = config_json["accounts"]
-    emails = config_json["emails"]
-    smtp_config = config_json["smtp"]
+        accounts = config_json["accounts"]
+        emails = config_json["emails"]
+        smtp_config = config_json["smtp"]
+        delay = config_json["delay"]
+    except Exception as e:
+        print(f"ERROR while loading config.json - {type(e).__name__}: {e}.\nIf you need help, visit https://github.com/meanbox12/tumble-mail. \nPress ENTER to close.")
+        quit()
 
 def connect_smtp():
     """Connects to an SMTP server."""
@@ -83,17 +89,26 @@ def parse_feed(account):
     if response.status_code == 200:
         return feedparser.parse(response.text)
     else:
-        print("Failed to fetch posts for " + account + ".")
+        print(f"Failed to fetch posts for {account}.")
         return None
 
 def handle_account(account):
     """Checks if a Tumblr account has new posts and sends an email if it does."""
 
+    first_run = False
+
     rss_feed = parse_feed(account)
     if rss_feed is None:
-        return None
+        return
     
     db_cursor.execute(f"CREATE TABLE IF NOT EXISTS '{account}' (id TEXT NOT NULL UNIQUE PRIMARY KEY)")
+    db_cursor.execute(f"SELECT COUNT() FROM '{account}'")
+
+    count = db_cursor.fetchone()[0]
+
+    if count == 0:
+        first_run = True
+
     new_count = 0
 
     email_posts = ""
@@ -113,6 +128,12 @@ def handle_account(account):
                 email_posts += create_post_html(post.description, post.link, "")
             new_count = new_count + 1
 
+    db_connection.commit()
+
+    if first_run:
+        print(f"Loaded {new_count} posts from {account}.")
+        return
+
     if email_posts != "":
 
         generated_email = email_html
@@ -121,13 +142,11 @@ def handle_account(account):
 
         # Send the email to all addresses
         for email in emails:
-            send_email(account + " just posted on Tumblr", smtp_config["address"], email, "Your email client does not support HTML.\nYou can view the new posts at https://" + account + ".tumblr.com/", generated_email)
+            send_email(f"{account} just posted on Tumblr.", smtp_config["address"], email, f"Your email client does not support HTML.\nYou can view the new posts at https://{account}.tumblr.com/", generated_email)
         
-        print("Found " + str(new_count) + " new posts for " + account)
+        print(f"Found ${new_count} new posts for {account}.")
     else:
-        print("Found no new posts for " + account + ".")
-
-    db_connection.commit()
+        print(f"Found no new posts for {account}.")
 
 def main():
 
@@ -140,14 +159,17 @@ def main():
     email_html = read_file("email.html")
     smtp_session = connect_smtp()
 
-    print("Checking for new posts from " + str(accounts))
+    while True:
+        print(f"Checking for new posts from {accounts}.")
 
-    # Fetch and parse RSS feeds from the accounts
-    for account in accounts:
-        handle_account(account)
+        # Fetch and parse RSS feeds from the accounts
+        for account in accounts:
+            handle_account(account)
 
-    smtp_session.quit()
-    
-    print("Done checking for posts.")
+        smtp_session.quit()
+        
+        print(f"Done checking for posts. Will check again in {delay} minutes.")
+
+        time.sleep(delay * 60)
 
 main()
