@@ -11,17 +11,32 @@ accounts = []
 emails = []
 smtp_config = {}
 
-email_file = open("email.html", "r")
-email_html = email_file.read()
-email_file.close()
+email_html = ""
 
-db_connection = sqlite3.connect("known-ids.db")
-db_cursor = db_connection.cursor()
+db_connection = None
+db_cursor = None
 
-def create_email_post(post, link, title):
+def read_file(path):
+    """Reads a file and returns its contents."""
+    file = open(path, "r")
+    file_content = file.read()
+    file.close()
+    return file_content
+
+def connect_db():
+    """Connects to the known IDs database."""
+    global db_connection
+    global db_cursor
+
+    db_connection = sqlite3.connect("known-ids.db")
+    db_cursor = db_connection.cursor()
+
+def create_post_html(post, link, title):
+    """Generates HTML for a post."""
     return f'<hr>\n<div class="post">\n<h1 class="post-title">{title}</h1>\n<p class="post-content">{post}</p>\n<br>\n<a class="post-button" href="{link}"><strong>View on Tumblr</strong></a>\n</div>\n'
 
 def load_config():
+    """Loads data from the config.json file."""
     # Create the config file if it doesn't exist
     if not Path(config_path).exists():
         config_file = open(config_path, "w")
@@ -45,70 +60,94 @@ def load_config():
     emails = config_json["emails"]
     smtp_config = config_json["smtp"]
 
-rss_feeds = []
+def connect_smtp():
+    """Connects to an SMTP server."""
+    smtp_session = smtplib.SMTP(smtp_config["host"], smtp_config["port"])
+    smtp_session.starttls()
+    smtp_session.login(smtp_config["username"], smtp_config["password"])
+    return smtp_session
 
-load_config()
+def send_email(subject, sender, reciever, message, html_message = None):
+    """Sends an email over SMTP."""
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = reciever
+    msg["Subject"] = subject
+    msg.set_content(message)
+    msg.add_alternative(html_message, subtype="html")
+    smtp_session.send_message(msg)
 
-smtp_session = smtplib.SMTP(smtp_config["host"], smtp_config["port"])
-smtp_session.starttls()
-smtp_session.login(smtp_config["username"], smtp_config["password"])
-
-# Fetch and parse RSS feeds from the accounts
-for account in accounts:
+def parse_feed(account):
+    """Parses a Tumblr account's RSS feed."""
     response = (requests.get(f"https://{account}.tumblr.com/rss"))
     if response.status_code == 200:
-    
-        db_cursor.execute(f"CREATE TABLE IF NOT EXISTS '{account}' (id TEXT NOT NULL UNIQUE PRIMARY KEY)")
-        rss_feed = feedparser.parse(response.text)
-        rss_feeds.append(feedparser.parse(response.text))
-        newCount = 0
-
-        email_posts = ""
-
-        for post in rss_feed.entries:
-
-            # Check if the ID is in the database
-            postId = str.split(post.id, "/")[-1]
-            db_cursor.execute(f"SELECT id FROM '{account}' WHERE id = '{postId}'")
-            row = db_cursor.fetchone()
-            if row is None:
-
-                # Add the post to the database and the email
-                db_cursor.execute(f"INSERT INTO '{account}' (id) VALUES ('{postId}')")
-                if "title" in post:
-                    email_posts += create_email_post(post.description, post.link, post.title)
-                else:
-                    email_posts += create_email_post(post.description, post.link, "")
-                newCount = newCount + 1
-
-        if email_posts != "":
-
-            generated_email = email_html
-            generated_email = generated_email.replace("account-name", account)
-            generated_email = generated_email.replace("account-posts", email_posts)
-
-            print(generated_email)
- 
-            for email in emails:
-                msg = EmailMessage()
-                msg["Subject"] = account + " just posted on Tumblr"
-                msg["From"] = smtp_config["address"]
-                msg["To"] = email
-                msg.set_content("Your email client does not support HTML.\nYou can view the new posts at https://" + account + ".tumblr.com/")
-                msg.add_alternative(generated_email, subtype="html")
-
-                smtp_session.send_message(msg)
-                print("Found " + str(newCount) + " new posts for " + account)
-                html_file = open("generated.html", "w", encoding="utf-8")
-                html_file.write(generated_email)
-                html_file.close()
-        else:
-            print("Found no new posts for " + account + ".")
-
-
-        db_connection.commit()
-                
+        return feedparser.parse(response.text)
     else:
-        print("Error occurred fetching posts for " + account)
+        print("Failed to fetch posts for " + account + ".")
+        return None
 
-smtp_session.quit()
+def handle_account(account):
+    """Checks if a Tumblr account has new posts and sends an email if it does."""
+
+    rss_feed = parse_feed(account)
+    if rss_feed is None:
+        return None
+    
+    db_cursor.execute(f"CREATE TABLE IF NOT EXISTS '{account}' (id TEXT NOT NULL UNIQUE PRIMARY KEY)")
+    new_count = 0
+
+    email_posts = ""
+
+    for post in rss_feed.entries:
+
+        # Check if the ID is in the database
+        post_id = str.split(post.id, "/")[-1]
+        db_cursor.execute(f"SELECT id FROM '{account}' WHERE id = '{post_id}'")
+        row = db_cursor.fetchone()
+        if row is None:
+            # Add the post to the database and the email
+            db_cursor.execute(f"INSERT INTO '{account}' (id) VALUES ('{post_id}')")
+            if "title" in post:
+                email_posts += create_post_html(post.description, post.link, post.title)
+            else:
+                email_posts += create_post_html(post.description, post.link, "")
+            new_count = new_count + 1
+
+    if email_posts != "":
+
+        generated_email = email_html
+        generated_email = generated_email.replace("account-name", account)
+        generated_email = generated_email.replace("account-posts", email_posts)
+
+        # Send the email to all addresses
+        for email in emails:
+            send_email(account + " just posted on Tumblr", smtp_config["address"], email, "Your email client does not support HTML.\nYou can view the new posts at https://" + account + ".tumblr.com/", generated_email)
+        
+        print("Found " + str(new_count) + " new posts for " + account)
+    else:
+        print("Found no new posts for " + account + ".")
+
+    db_connection.commit()
+
+def main():
+
+    global email_html
+    global smtp_session
+
+    # Connect and load files
+    load_config()
+    connect_db()
+    email_html = read_file("email.html")
+    smtp_session = connect_smtp()
+
+    print("Checking for new posts from " + str(accounts))
+
+    # Fetch and parse RSS feeds from the accounts
+    for account in accounts:
+        handle_account(account)
+
+    smtp_session.quit()
+    
+    print("Done checking for posts.")
+
+main()
