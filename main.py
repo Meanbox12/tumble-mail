@@ -11,11 +11,15 @@ accounts = []
 emails = []
 smtp_config = {}
 
+email_file = open("email.html", "r")
+email_html = email_file.read()
+email_file.close()
+
 db_connection = sqlite3.connect("known-ids.db")
 db_cursor = db_connection.cursor()
 
-def create_email(post, link):
-    return f"{post}\n<a href='{link}'>View on Tumblr</a>"
+def create_email_post(post, link, title):
+    return f'<hr>\n<div class="post">\n<h1 class="post-title">{title}</h1>\n<p class="post-content">{post}</p>\n<a class="post-button" href="{link}"><strong>View on Tumblr</strong></a>\n</div>\n'
 
 def load_config():
     # Create the config file if it doesn't exist
@@ -53,13 +57,13 @@ smtp_session.login(smtp_config["username"], smtp_config["password"])
 for account in accounts:
     response = (requests.get(f"https://{account}.tumblr.com/rss"))
     if response.status_code == 200:
-
-        generated_email = "<html>"
     
         db_cursor.execute(f"CREATE TABLE IF NOT EXISTS '{account}' (id TEXT NOT NULL UNIQUE PRIMARY KEY)")
         rss_feed = feedparser.parse(response.text)
         rss_feeds.append(feedparser.parse(response.text))
         newCount = 0
+
+        email_posts = ""
 
         for post in rss_feed.entries:
 
@@ -71,11 +75,19 @@ for account in accounts:
 
                 # Add the post to the database and the email
                 db_cursor.execute(f"INSERT INTO '{account}' (id) VALUES ('{postId}')")
-                generated_email += create_email(post.description, post.link) + "<p>\n\n<hr>\n\n<p>"
+                if "title" in post:
+                    email_posts += create_email_post(post.description, post.link, post.title)
+                else:
+                    email_posts += create_email_post(post.description, post.link, "")
                 newCount = newCount + 1
 
-        if generated_email != "<html>":
-            generated_email += "</html>"
+        if email_posts != "":
+
+            generated_email = email_html
+            generated_email = generated_email.replace("account-name", account)
+            generated_email = generated_email.replace("account-posts", email_posts)
+
+            print(generated_email)
  
             for email in emails:
                 msg = EmailMessage()
@@ -87,12 +99,11 @@ for account in accounts:
 
                 smtp_session.send_message(msg)
                 print("Found " + str(newCount) + " new posts for " + account)
+                html_file = open("generated.html", "w", encoding="utf-8")
+                html_file.write(generated_email)
+                html_file.close()
         else:
             print("Found no new posts for " + account + ".")
-
-        html_file = open("htmltest.html", "w", encoding="utf-8")
-        html_file.write(generated_email)
-        html_file.close()
 
 
         db_connection.commit()
