@@ -12,7 +12,63 @@ accounts = []
 emails = []
 smtp_config = {}
 delay = 0
-email_html = ""
+email_html = """
+<html>
+
+<head>
+    <style>
+        html {
+            font-family: sans-serif;
+        }
+
+        .email-header {
+            background-color: #001935;
+            color: white;
+            padding: 20px;
+            font-size: 14px;
+        }
+
+        .header-title {
+            margin-top: 0;
+            margin-bottom: 0;
+            text-align: center;
+        }
+
+        .header-image {
+            max-height: 50vh;
+        }
+
+        .email-content>div {
+            background-color: lightgray;
+            padding: 20px;
+        }
+
+        .post-content {
+            margin-top: 0;
+        }
+
+        .post-button {
+            border: 2px solid #0d243f;
+            padding: 10px;
+            color: #00b8ff;
+            border-radius: 20px;
+            text-decoration: none;
+            background-color: white;
+        }
+    </style>
+</head>
+
+<div class="email-header">
+    <h1 class="header-title">account-name just posted on Tumblr</h1>
+</div>
+
+<div class="email-content">
+    account-posts
+</div>
+
+</html>
+
+"""
 
 db_connection = None
 db_cursor = None
@@ -157,12 +213,9 @@ def handle_account(account):
 
 def main():
 
-    global email_html
-
     # Connect and load files
     load_config()
     connect_db()
-    email_html = read_file("email.html")
 
     # Test if SMTP connection is working
     try:
