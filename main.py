@@ -68,7 +68,7 @@ def load_config():
 
 def connect_smtp():
     """Connects to an SMTP server."""
-    smtp_session = smtplib.SMTP(smtp_config["host"], smtp_config["port"])
+    smtp_session = smtplib.SMTP(smtp_config["host"], smtp_config["port"], timeout=30)
     smtp_session.starttls()
     smtp_session.login(smtp_config["username"], smtp_config["password"])
     return smtp_session
@@ -112,7 +112,7 @@ def handle_account(account):
     for post in rss_feed.entries:
 
         # Check if the ID is in the database
-        post_id = str.split(post.id, "/")[-1]
+        post_id = str.split(post.link, "/")[-1]
         db_cursor.execute(f"SELECT id FROM '{account}' WHERE id = ?", (post_id,))
         row = db_cursor.fetchone()
         if row is None:
@@ -163,6 +163,17 @@ def main():
     load_config()
     connect_db()
     email_html = read_file("email.html")
+
+    # Test if SMTP connection is working
+    try:
+        test_session = connect_smtp()
+        test_session.quit()
+    except Exception as e:
+        print(f"ERROR while connecting to SMTP server - {type(e).__name__}: {e}")
+        return
+
+
+    print("Successfully loaded data.")
 
     while True:
         print(f"Checking for new posts from {accounts}.")
